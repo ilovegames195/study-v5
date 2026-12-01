@@ -357,13 +357,18 @@ function askForSession(expired) {
     shade.innerHTML = `
       <form novalidate aria-labelledby="session-title">
         <h1 id="session-title"></h1>
-        <p>If this site has a proxy browser, sign in to roblox.com there (choose the email one-time code), then press Sign in here.</p>
-        <p>Or paste the value of your <code>.ROBLOSECURITY</code> cookie. It stays in this browser and is sent only to Roblox, encrypted end to end.</p>
+        <p>New to Roblox or need to access your account? Use the official Roblox website:</p>
+        <div class="actions" style="justify-content: flex-start; flex-wrap: wrap;">
+          <a href="https://www.roblox.com/login" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#335fff;color:white;text-decoration:none;font-weight:600;">Log in on Roblox</a>
+          <a href="https://www.roblox.com/" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#3a3c40;color:white;text-decoration:none;font-weight:600;">Sign up on Roblox</a>
+        </div>
+        <p>These links open Roblox in a new tab. Signing in there does not automatically sign you in to WebBlox because the sites have separate sessions.</p>
+        <p>WebBlox requires a compatible existing session to join games. Never enter your Roblox password here. Session cookies are sensitive account credentials; do not share them or use them on shared computers.</p>
         <input name="cookie" type="password" autocomplete="off" spellcheck="false" aria-label=".ROBLOSECURITY (optional)" aria-describedby="session-error">
         <p class="error" id="session-error" role="alert"></p>
         <div class="actions">
           <button type="button" class="secondary">Back</button>
-          <button type="submit">Sign in</button>
+          <button type="submit">Check session</button>
         </div>
       </form>`;
     const form = shade.querySelector("form");
@@ -386,7 +391,7 @@ function askForSession(expired) {
       const pasted = input.value.trim().replace(/^\.ROBLOSECURITY=/, "");
       if (pasted && !pasted.startsWith(SESSION_PREFIX)) return fail("That isn't a .ROBLOSECURITY value.");
       const value = pasted || (await proxySession());
-      if (!value) return fail("No Roblox sign-in found in this site's proxy browser. Paste your .ROBLOSECURITY instead.");
+      if (!value) return fail("No compatible WebBlox session found. Signing in on the official site does not transfer its session here.");
       submit.disabled = true;
       let accepted = false;
       try {
