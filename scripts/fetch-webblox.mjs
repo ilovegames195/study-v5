@@ -1,7 +1,7 @@
 // Pull Roblox's official browser client (binary type "WebClientApp") from
 // setup.rbxcdn.com into vendor/webblox/engine/, plus a pinned copy of its live
 // FFlags. The engine is an Emscripten build: WasmPlayer.js boots WebClient.js +
-// WebClient.wasm and prefetches every file listed in WebClient.metadata.json
+// WebClient.wasm and prefetches files listed in its version-specific index
 // from the same base URL.
 //
 // Run: bun run fetch:webblox [version-xxxxxxxxxxxxxxxx]
@@ -26,7 +26,7 @@ const CLIENT_VERSION_URL = `https://clientsettings.roblox.com/v2/client-version/
 const FLAGS_URL = `https://clientsettingscdn.roblox.com/v2/settings/application/${BINARY_TYPE}`;
 const CDN = "https://setup.rbxcdn.com/webclient";
 // Loaded by WasmPlayer.js by name; everything else comes from the metadata list.
-const CORE = ["WasmPlayer.js", "WebClient.js", "WebClient.wasm", "WebClient.metadata.json", "audio-processor-fast.js"];
+const CORE = ["WasmPlayer.js", "WebClient.js", "WebClient.wasm"];
 const CONCURRENCY = 16;
 const RETRIES = 3;
 const VERSION_RE = /^version-[0-9a-f]{16}$/;
@@ -58,7 +58,8 @@ async function download(url, path, expectedSize) {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = Buffer.from(await res.arrayBuffer());
-      const declared = res.headers.get("content-encoding") ? NaN : Number(res.headers.get("content-length"));
+      const length = res.headers.get("content-length");
+      const declared = res.headers.get("content-encoding") || length === null ? NaN : Number(length);
       const want = expectedSize ?? (Number.isFinite(declared) ? declared : undefined);
       if (want !== undefined && body.length !== want) throw new Error(`size ${body.length}, expected ${want}`);
       await mkdir(dirname(path), { recursive: true });
@@ -70,6 +71,53 @@ async function download(url, path, expectedSize) {
     }
   }
   throw new Error(`${url}: ${lastError.message}`);
+}
+
+// Current builds use a byte-prefix-compressed file index. Older builds use JSON.
+// Format: rbxfsindex 1 followed by prefix-byte-count, suffix and size (tab-separated).
+function parseFsIndex(buf) {
+  const header = Buffer.from("rbxfsindex 1\n");
+  if (!buf.subarray(0, header.length).equals(header)) throw new Error("Unsupported fsindex header");
+  const entries = [];
+  let prev = Buffer.alloc(0);
+  let pos = header.length;
+  while (pos < buf.length) {
+    const a = buf.indexOf(9, pos);
+    const b = a < 0 ? -1 : buf.indexOf(9, a + 1);
+    const end = b < 0 ? -1 : buf.indexOf(10, b + 1);
+    if (a < 0 || b < 0 || end < 0) throw new Error("Truncated fsindex");
+    const prefix = buf.subarray(pos, a).toString();
+    const suffix = buf.subarray(a + 1, b);
+    const size = buf.subarray(b + 1, end).toString();
+    if (!/^\d+$/.test(prefix) || !/^\d+$/.test(size) || suffix.includes(10) ||
+        Number(prefix) > prev.length || !Number.isSafeInteger(Number(size))) {
+      throw new Error("Malformed fsindex entry");
+    }
+    prev = Buffer.concat([prev.subarray(0, Number(prefix)), suffix]);
+    entries.push({ path: prev.toString("utf8"), size: Number(size) });
+    pos = end + 1;
+  }
+  if (!entries.length) throw new Error("Empty fsindex");
+  return entries;
+}
+
+async function loadIndex(base) {
+  const name = "WebClient.fsindex.txt";
+  const res = await fetch(`${base}/${name}`);
+  if (res.ok) {
+    const raw = Buffer.from(await res.arrayBuffer());
+    const entries = parseFsIndex(raw);
+    await writeFile(join(OUT, name), raw);
+    console.log(`[webblox] fetched ${name}`);
+    return entries;
+  }
+  if (![403, 404].includes(res.status)) throw new Error(`${name}: HTTP ${res.status}`);
+  console.log(`[webblox] ${name} unavailable; checking legacy JSON index`);
+  const legacy = "WebClient.metadata.json";
+  await download(`${base}/${legacy}`, join(OUT, legacy));
+  const entries = JSON.parse(await readFile(join(OUT, legacy), "utf8"));
+  if (!Array.isArray(entries) || !entries.length) throw new Error("Invalid legacy file list");
+  return entries;
 }
 
 async function pool(items, worker) {
@@ -119,6 +167,7 @@ async function main() {
   const record = { clientVersionUpload: upload, version: live?.version ?? null, source: base, complete: false };
   await writeFile(VERSION_FILE, `${JSON.stringify(record, null, 2)}\n`);
 
+  const metadata = await loadIndex(base);
   for (const name of CORE) {
     const fetched = await download(`${base}/${name}`, join(OUT, name));
     console.log(`[webblox] ${fetched ? "fetched" : "kept"} ${name}`);
@@ -131,11 +180,19 @@ async function main() {
     console.log(`[webblox] gzipped ${name} (${((await sizeOnDisk(`${path}.gz`)) / 1e6).toFixed(1)} MB)`);
   }
 
-  const metadata = JSON.parse(await readFile(join(OUT, "WebClient.metadata.json"), "utf8"));
-  if (!Array.isArray(metadata)) throw new Error("WebClient.metadata.json is not a file list");
+  // Some releases omit the optional audio worklet. Download it if published.
+  try {
+    await download(`${base}/audio-processor-fast.js`, join(OUT, "audio-processor-fast.js"));
+  } catch (err) {
+    if (!/HTTP (403|404)$/.test(err.message)) throw err;
+    console.warn(`[webblox] optional audio worklet unavailable: ${err.message}`);
+  }
   const files = metadata.filter(entry => {
     // Paths are rooted at the engine base; refuse anything that would escape OUT.
-    const ok = typeof entry?.path === "string" && entry.path.startsWith("/") && !entry.path.split("/").includes("..");
+    const ok = typeof entry?.path === "string" && entry.path.startsWith("/") &&
+      !entry.path.includes("\\") && !entry.path.includes("\0") &&
+      !entry.path.split("/").some((part, i) => i > 0 && (!part || part === "." || part === "..")) &&
+      Number.isSafeInteger(entry.size) && entry.size >= 0;
     if (!ok) console.warn(`[webblox] skipping bad metadata entry ${JSON.stringify(entry)}`);
     return ok;
   });
