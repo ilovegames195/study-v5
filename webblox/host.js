@@ -357,6 +357,11 @@ function askForSession(expired) {
     shade.innerHTML = `
       <form novalidate aria-labelledby="session-title">
         <h1 id="session-title"></h1>
+        <p>Verify your account using Roblox's official authorization page:</p>
+        <div class="actions" style="justify-content: flex-start;">
+          <a href="/auth/roblox" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#335fff;color:white;text-decoration:none;font-weight:600;">Sign in with Roblox (OAuth)</a>
+        </div>
+        <p>This verifies account identity only. It does not authorize WebBlox game joins.</p>
         <p>New to Roblox or need to access your account? Use the official Roblox website:</p>
         <div class="actions" style="justify-content: flex-start; flex-wrap: wrap;">
           <a href="https://www.roblox.com/login" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:8px;background:#335fff;color:white;text-decoration:none;font-weight:600;">Log in on Roblox</a>
